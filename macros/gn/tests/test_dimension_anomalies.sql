@@ -1,0 +1,193 @@
+{# Changed by Gannet Observability. Apache-2.0, see NOTICE. #}
+{% test dimension_anomalies(
+    model,
+    dimensions,
+    timestamp_column,
+    where_expression,
+    anomaly_sensitivity,
+    anomaly_direction,
+    min_training_set_size,
+    time_bucket,
+    days_back,
+    backfill_days,
+    seasonality,
+    sensitivity,
+    ignore_small_changes,
+    fail_on_zero,
+    detection_delay,
+    anomaly_exclude_metrics,
+    detection_period,
+    training_period,
+    exclude_final_results,
+    min_value=none,
+    exclude_detection_period_from_training=none,
+    include_current_bucket=none
+) %}
+    {{ config(tags=["gannet-tests"]) }}
+    {%- if execute and gannet.is_test_command() and gannet.is_gannet_enabled() %}
+        {% set model_relation = gannet.get_model_relation_for_test(
+            model, gannet.get_test_model()
+        ) %}
+        {% if not model_relation %}
+            {{
+                exceptions.raise_compiler_error(
+                    "Unsupported model: "
+                    ~ model
+                    ~ " (this might happen if you override 'ref' or 'source')"
+                )
+            }}
+        {% endif %}
+
+        {%- if gannet.is_ephemeral_model(model_relation) %}
+            {{
+                exceptions.raise_compiler_error(
+                    "The test is not supported for ephemeral models, model name: {}".format(
+                        model_relation.identifier
+                    )
+                )
+            }}
+        {%- endif %}
+        {%- set mandatory_params = ["dimensions"] %}
+
+        {% set test_table_name = gannet.get_gannet_test_table_name() %}
+        {{ gannet.debug_log("collecting metrics for test: " ~ test_table_name) }}
+        {#- creates temp relation for test metrics -#}
+        {% set database_name, schema_name = (
+            gannet.get_package_database_and_schema("gannet")
+        ) %}
+        {% set tests_schema_name = gannet.get_gannet_tests_schema(
+            database_name, schema_name
+        ) %}
+
+        {#- get table configuration -#}
+        {%- set full_table_name = gannet.relation_to_full_name(model_relation) %}
+
+        {%- set test_configuration, metric_properties = (
+            gannet.get_anomalies_test_configuration(
+                model_relation=model_relation,
+                mandatory_params=mandatory_params,
+                timestamp_column=timestamp_column,
+                where_expression=where_expression,
+                anomaly_sensitivity=anomaly_sensitivity,
+                anomaly_direction=anomaly_direction,
+                min_training_set_size=min_training_set_size,
+                time_bucket=time_bucket,
+                days_back=days_back,
+                backfill_days=backfill_days,
+                seasonality=seasonality,
+                dimensions=dimensions,
+                sensitivity=sensitivity,
+                ignore_small_changes=ignore_small_changes,
+                fail_on_zero=fail_on_zero,
+                detection_delay=detection_delay,
+                anomaly_exclude_metrics=anomaly_exclude_metrics,
+                detection_period=detection_period,
+                training_period=training_period,
+                exclude_final_results=exclude_final_results,
+                min_value=min_value,
+                exclude_detection_period_from_training=exclude_detection_period_from_training,
+                include_current_bucket=include_current_bucket,
+                supports_current_bucket=true,
+            )
+        ) %}
+
+        {%- if not test_configuration %}
+            {{
+                exceptions.raise_compiler_error(
+                    "Failed to create test configuration dict for test `{}`".format(
+                        test_table_name
+                    )
+                )
+            }}
+        {%- endif %}
+        {{ gannet.debug_log("test configuration - " ~ test_configuration) }}
+
+        {%- set min_bucket_start, max_bucket_end = (
+            gannet.get_metric_buckets_min_and_max(
+                model_relation=model_relation,
+                backfill_days=test_configuration.backfill_days,
+                days_back=test_configuration.days_back,
+                detection_delay=test_configuration.detection_delay,
+                metric_properties=metric_properties,
+                include_current_bucket=test_configuration.include_current_bucket,
+            )
+        ) %}
+
+        {{ gannet.debug_log("min_bucket_start - " ~ min_bucket_start) }}
+        {#- execute table monitors and write to temp test table -#}
+        {{ gannet.test_log("start", full_table_name) }}
+
+        {%- set dimension_monitoring_query = gannet.dimension_monitoring_query(
+            model,
+            model_relation,
+            metric_properties.dimensions,
+            min_bucket_start,
+            max_bucket_end,
+            metric_properties,
+            zero_fill_max_bucket_end=(
+                gannet.get_detection_end(
+                    test_configuration.detection_delay
+                )
+                if test_configuration.include_current_bucket
+                else none
+            ),
+        ) %}
+        {{
+            gannet.debug_log(
+                "dimension_monitoring_query - \n" ~ dimension_monitoring_query
+            )
+        }}
+        {% set temp_table_relation = gannet.create_gannet_test_table(
+            database_name,
+            tests_schema_name,
+            test_table_name,
+            "metrics",
+            dimension_monitoring_query,
+        ) %}
+        {#- calculate anomaly scores for metrics -#}
+        {% set anomaly_scores_query = gannet.get_anomaly_scores_query(
+            test_metrics_table_relation=temp_table_relation,
+            model_relation=model_relation,
+            test_configuration=test_configuration,
+            metric_names=["dimension"],
+            metric_properties=metric_properties,
+        ) %}
+
+        {{
+            gannet.debug_log(
+                "dimension monitors anomaly scores query - \n" ~ anomaly_scores_query
+            )
+        }}
+        {% set anomaly_scores_test_table_relation = (
+            gannet.create_gannet_test_table(
+                database_name,
+                tests_schema_name,
+                test_table_name,
+                "anomaly_scores",
+                anomaly_scores_query,
+            )
+        ) %}
+        {{ gannet.test_log("end", full_table_name) }}
+
+        {% set flattened_test = gannet.flatten_test(gannet.get_test_model()) %}
+        {% set anomalous_dimension_rows_sql = (
+            gannet.get_anomaly_query_for_dimension_anomalies(
+                flattened_test
+            )
+        ) %}
+
+        {% do gannet.store_metrics_table_in_cache() %}
+        {% do gannet.store_anomaly_test_results(
+            flattened_test, anomalous_dimension_rows_sql
+        ) %}
+
+        {{ gannet.get_anomaly_query(flattened_test) }}
+
+    {% else %}
+
+        {# test must run an sql query #}
+        {{ gannet.no_results_query() }}
+
+    {% endif %}
+
+{% endtest %}

@@ -1,0 +1,9 @@
+Gannet dbt package
+
+Copyright 2026 the Gannet authors, for their changes. Licensed under the Apache License 2.0
+(see LICENSE). Parts of this package are the work of other authors, under the same licence; their
+copyright notices are in LICENSE and in the files.
+
+The Gannet authors changed those parts: file, macro, table and variable names, some
+behaviour, and new files. Changed files say so on their first line; files that cannot hold a comment are
+covered by this notice.

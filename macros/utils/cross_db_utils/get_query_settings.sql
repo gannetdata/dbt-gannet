@@ -1,0 +1,10 @@
+{# Changed by Gannet Observability. Apache-2.0, see NOTICE. #}
+{% macro get_query_settings() %}
+    {% do return(adapter.dispatch("get_query_settings", "gannet")()) %}
+{% endmacro %}
+
+{% macro default__get_query_settings() %} {% do return("") %} {% endmacro %}
+
+{% macro clickhouse__get_query_settings() %}
+    {% do return(adapter.get_model_query_settings(model)) %}
+{% endmacro %}

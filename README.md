@@ -75,7 +75,7 @@ to 5 failing rows per test. To save none, set `test_sample_row_count: 0` under `
 ## Where it works
 
 It works with dbt 1.x (1.0 or newer) and dbt 2. Tried so far: DuckDB and Amazon Redshift (dbt 1.x and
-dbt 2). BigQuery: the report only. Others: not tried.
+dbt 2), and Amazon Athena (dbt 1.x, the package only). BigQuery: the report only. Others: not tried.
 
 ## Contributing
 
